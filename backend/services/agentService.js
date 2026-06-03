@@ -78,6 +78,7 @@ const invokeWithRouting = async (
     jsonMode = false,
     maxOutputTokens = GROQ_MAX_OUTPUT_TOKENS,
     runName = "groq-contract-call",
+    retryCount = 0,
   } = {}
 ) => {
   const startTime = Date.now();
@@ -106,6 +107,18 @@ const invokeWithRouting = async (
         : JSON.stringify(result.content);
   } catch (error) {
     success = false;
+    // Handle rate limit with exponential backoff
+    if (error.message?.includes("rate_limit_exceeded") && retryCount < 3) {
+      const waitTime = Math.min(1000 * Math.pow(2, retryCount), 10000);
+      console.warn(`[agentService] Rate limited. Retrying in ${waitTime}ms (attempt ${retryCount + 1}/3)`);
+      await delay(waitTime);
+      return invokeWithRouting(prompt, systemMessage, {
+        jsonMode,
+        maxOutputTokens,
+        runName,
+        retryCount: retryCount + 1,
+      });
+    }
     throw error;
   } finally {
     const latency = Date.now() - startTime;
@@ -204,7 +217,7 @@ const mergeClauses = (existing, incoming) => {
 const EXTRACT_JSON_SCHEMA = `{"clauses":[{"type":"name","text":"excerpt","confidence":0.9,"source":"section"}]}`;
 
 const extractFromChunk = async (chunk, chunkIndex, totalChunks) => {
-  const prefix = `Extract contract clauses from part ${chunkIndex + 1}/${totalChunks}. Types to use when applicable: ${STANDARD_CLAUSE_TYPES.slice(0, 8).join(", ")} (and similar). Return JSON: ${EXTRACT_JSON_SCHEMA}\n\nText:\n`;
+  const prefix = `Extract contract clauses from part ${chunkIndex + 1}/${totalChunks}. Return JSON: ${EXTRACT_JSON_SCHEMA}\n\nText:\n`;
   const prompt = fitPromptToBudget(prefix, chunk, "", GROQ_MAX_INPUT_CHARS);
 
   const parsed = await invokeStructuredJson(

@@ -158,29 +158,43 @@ export const analyzeContract = async (req, res) => {
     contract.status = 'Processing';
     await contract.save();
 
-    // 1. Ingest to Pinecone
-    await ingestDocumentToVectorStore(text, contract._id);
+    try {
+      // 1. Ingest to Pinecone
+      await ingestDocumentToVectorStore(text, contract._id);
 
-    // 2. Run LangGraph Multi-Agent analysis
-    const analysisResults = await runContractAnalysisGraph(text);
+      // 2. Run LangGraph Multi-Agent analysis
+      const analysisResults = await runContractAnalysisGraph(text);
 
-    contract.clauses = analysisResults.clauses || [];
-    contract.risks = analysisResults.risks || [];
-    contract.missingClauses = analysisResults.missingClauses || [];
-    contract.summary = analysisResults.summary || '';
-    contract.riskScore = computeRiskScore(contract.risks);
-    contract.status = 'Analyzed';
-    await contract.save();
+      contract.clauses = analysisResults.clauses || [];
+      contract.risks = analysisResults.risks || [];
+      contract.missingClauses = analysisResults.missingClauses || [];
+      contract.summary = analysisResults.summary || '';
+      contract.riskScore = computeRiskScore(contract.risks);
+      contract.status = 'Analyzed';
+      await contract.save();
 
-    await AuditLog.create({
-      user: req.user._id,
-      action: 'Analyze Contract',
-      details: `Analyzed ${contract.title}`,
-      ipAddress: req.ip,
-      resourceId: contract._id
-    });
+      await AuditLog.create({
+        user: req.user._id,
+        action: 'Analyze Contract',
+        details: `Analyzed ${contract.title}`,
+        ipAddress: req.ip,
+        resourceId: contract._id
+      });
 
-    res.json(contract);
+      res.json(contract);
+    } catch (analysisError) {
+      // Handle rate limit gracefully
+      if (analysisError.message?.includes('rate_limit_exceeded')) {
+        contract.status = 'Failed';
+        await contract.save();
+        return res.status(429).json({ 
+          message: 'API rate limit reached. Please wait a few moments and try again. Consider upgrading your Groq plan for higher limits.',
+          retryAfter: 10,
+          error: 'RATE_LIMIT_EXCEEDED'
+        });
+      }
+      throw analysisError;
+    }
   } catch (error) {
     console.error(error);
     const contract = await Contract.findById(req.params.id);
