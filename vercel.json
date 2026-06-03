@@ -1,5 +1,5 @@
 {
-  "installCommand": "npm install --legacy-peer-deps",
+  "installCommand": "npm install --legacy-peer-deps --prefer-offline --no-audit",
   "buildCommand": "npm run build",
   "outputDirectory": "frontend/dist",
   "rewrites": [
